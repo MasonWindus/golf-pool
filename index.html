@@ -201,7 +201,6 @@ function posNumeric(disp) {
 function computeStandings() {
   if (!leaderboard) return [];
   const comps = leaderboard.competitors;
-  const byId = Object.fromEntries(comps.map(c => [c.id, c]));
   const roundsPlayed = leaderboard.currentRound;
 
   // Max score posted in each round (among golfers who posted one)
@@ -220,38 +219,50 @@ function computeStandings() {
     let totalScore = 0, scoreCount = 0;
     let totalPos = 0, posCount = 0;
     const golferDetails = [];
-    for (const gid of p.picks) {
-      const g = byId[gid];
-      if (!g) {
-        golferDetails.push({ name: 'Unknown golfer', out: true, posDisp: '-', total: null });
-        continue;
-      }
-      // Sum stroke total for golfer across rounds so far, with MC/WD substitution
+    for (const pick of p.picks) {
+      // Find golfer by name (case-insensitive), or treat as WD if not in field
+      const key = String(pick).trim().toLowerCase();
+      const g = comps.find(c => c.name.toLowerCase() === key);
+      const notInField = !g;
+      const isOut = notInField || (g && g.isOut);
+
+      // Sum stroke total with MC/WD/not-in-field substitution
       let golferTotal = 0;
       for (let r = 1; r <= roundsPlayed; r++) {
-        if (Number.isFinite(g.rounds[r])) {
+        if (g && Number.isFinite(g.rounds[r])) {
           golferTotal += g.rounds[r];
-        } else if (g.isOut && Number.isFinite(maxByRound[r])) {
+        } else if (isOut && Number.isFinite(maxByRound[r])) {
           golferTotal += maxByRound[r];
-        } else if (Number.isFinite(maxByRound[r])) {
-          // Player hasn't teed off yet for a round in progress — skip (don't penalize)
-          golferTotal += 0;
         }
       }
       totalScore += golferTotal;
       scoreCount += 1;
 
-      const effectivePos = g.isOut ? mcPosition : (g.positionNum != null ? g.positionNum : mcPosition);
+      const effectivePos = isOut ? mcPosition : (g.positionNum != null ? g.positionNum : mcPosition);
       totalPos += effectivePos;
       posCount += 1;
 
+      let status = '';
+      let posDisp;
+      if (notInField) {
+        status = 'WD';
+        posDisp = `Not in field (${mcPosition})`;
+      } else if (g.isCut) {
+        status = 'CUT';
+        posDisp = `MC (${mcPosition})`;
+      } else if (g.isWd) {
+        status = 'WD';
+        posDisp = `WD (${mcPosition})`;
+      } else {
+        posDisp = g.positionDisplay;
+      }
+
       golferDetails.push({
-        name: g.name,
-        out: g.isOut,
-        status: g.isCut ? 'CUT' : (g.isWd ? 'WD' : ''),
-        posDisp: g.isOut ? `MC (${mcPosition})` : g.positionDisplay,
-        total: golferTotal,
-        rounds: g.rounds
+        name: notInField ? pick : g.name,
+        out: isOut,
+        status,
+        posDisp,
+        total: golferTotal
       });
     }
     return {
@@ -273,14 +284,12 @@ function computeStandings() {
 function renderPickGrid() {
   const grid = document.getElementById('pickGrid');
   const opts = leaderboard
-    ? leaderboard.competitors.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')
+    ? leaderboard.competitors.map(c => `<option value="${escapeHtml(c.name)}"></option>`).join('')
     : '';
-  grid.innerHTML = Array.from({ length: 5 }, (_, i) => `
-    <select data-pick-slot="${i}">
-      <option value="">Pick ${i + 1}…</option>
-      ${opts}
-    </select>
-  `).join('');
+  grid.innerHTML = `<datalist id="golferList">${opts}</datalist>` +
+    Array.from({ length: 5 }, (_, i) => `
+      <input type="text" list="golferList" data-pick-slot="${i}" placeholder="Pick ${i + 1}…" autocomplete="off" />
+    `).join('');
 }
 
 function renderTourneyInfo() {
@@ -358,7 +367,7 @@ function showError(msg) {
 async function handleAddPlayer() {
   const name = document.getElementById('playerName').value.trim();
   if (!name) { alert('Enter a player name'); return; }
-  const picks = Array.from(document.querySelectorAll('[data-pick-slot]')).map(s => s.value).filter(Boolean);
+  const picks = Array.from(document.querySelectorAll('[data-pick-slot]')).map(s => s.value.trim()).filter(Boolean);
   if (picks.length !== 5) { alert('Pick exactly 5 golfers'); return; }
   players.push({ id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), name, picks });
   await savePlayers();
